@@ -112,7 +112,7 @@ def doctor() -> None:
 
 @app.command()
 def live(
-    mode: str = typer.Option("commute", help="focus | commute | walk | social | custom"),
+    mode: str = typer.Option("commute", help="care | focus | commute | walk | social | custom"),
     input_device: str = typer.Option(None, "--input", "-i", help="Input device index or name"),
     output_device: str = typer.Option(None, "--output", "-o", help="Output device index or name"),
     block: int = typer.Option(960, help="Block size in frames"),
@@ -122,6 +122,9 @@ def live(
     classifier_model: str = typer.Option(
         None, help="Path to an ONNX model, e.g. YAMNet exported to .onnx"
     ),
+    speaker_backend: str = typer.Option(
+        "spectral", help="spectral | ecapa -- the voice model behind Person Lock"
+    ),
 ) -> None:
     """Process the microphone to the headphones in real time."""
     _run_engine(
@@ -129,6 +132,7 @@ def live(
             sample_rate=rate, block_size=block, mode=ListeningMode(mode),
             input_device=input_device, output_device=output_device,
             classifier_backend=classifier, classifier_model_path=classifier_model,
+            speaker_backend=speaker_backend,
         ),
         signal=None, seconds=seconds,
         note="[yellow]Use headphones.[/yellow] Loudspeakers will feed back.",

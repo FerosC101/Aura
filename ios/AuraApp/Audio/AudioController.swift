@@ -190,7 +190,18 @@ final class AudioController {
                 // A2DP only: routes output to Bluetooth earbuds at full quality
                 // while capturing from the phone's own microphone. Allowing HFP
                 // would switch the earbuds to a 16 kHz call link.
-                try session.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetoothA2DP])
+                //
+                // `.mixWithOthers`: AURA plays *alongside* Spotify, a podcast or
+                // a call instead of pausing it. Without it iOS treats AURA as
+                // wanting exclusive audio and stops whatever else is playing the
+                // moment listening starts -- the opposite of the product, which
+                // is to let the sounds that matter through while you listen.
+                // It also means another app starting playback no longer
+                // interrupts AURA, since a mixable session is not displaced.
+                // The demo route below stays exclusive on purpose: someone
+                // judging the comparison should not hear a playlist under it.
+                try session.setCategory(.playAndRecord, mode: .measurement,
+                                        options: [.allowBluetoothA2DP, .mixWithOthers])
             } else {
                 try session.setCategory(.playback, mode: .default)
             }
