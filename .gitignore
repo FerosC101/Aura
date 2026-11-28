@@ -29,3 +29,6 @@ android/app/.cxx/
 android/local.properties
 android/.idea/
 android/*.iml
+
+# C++ core: host test build.
+core/build/
