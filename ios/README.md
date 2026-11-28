@@ -25,7 +25,7 @@ Regenerate them with `tools/screenshots.sh`.
 | `AuraCore/` | The engine as a Swift package. No UI, no AVFoundation — samples in, samples out. Tested on macOS with `swift test`. |
 | `AuraApp/` | The SwiftUI app: audio I/O, model, and the branded interface. |
 | `Aura.xcodeproj` | Xcode project. Folders are file-system-synchronized, so new files need no project edits. |
-| `tools/render_icon.swift` | Renders the app icon. |
+| `../scripts/render_logo.py` | Renders the app icon -- and the Android icon and `brand/` artwork -- from one geometry. |
 | `tools/screenshots.sh` | Builds, installs in a simulator, captures every screen (debug-only launch arguments such as `-AuraScreen insights -AuraDemo psc_demo`). |
 
 ## Build and run
