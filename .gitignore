@@ -20,3 +20,12 @@ xcuserdata/
 # scripts/export_ecapa_coreml.py; keep it out of history. The small filterbank
 # and reference files beside it are tracked -- the Swift tests need them.
 ios/AuraApp/Resources/Speaker/ECAPA.mlpackage/
+
+# Android: build output, Gradle caches and the machine-specific SDK path.
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+android/.idea/
+android/*.iml
