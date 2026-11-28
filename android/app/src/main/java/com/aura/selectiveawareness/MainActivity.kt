@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Phase 0: the latency gate.
@@ -36,6 +37,8 @@ import kotlinx.coroutines.delay
  */
 class MainActivity : ComponentActivity() {
     private var hasMic by mutableStateOf(false)
+    /** False while another app is in front; Android mutes the mic for us then. */
+    private var inForeground by mutableStateOf(true)
 
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         hasMic = it
@@ -47,13 +50,23 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                LatencyGate(hasMic = hasMic, requestMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) })
+                LatencyGate(
+                    hasMic = hasMic,
+                    requestMic = { askMic.launch(Manifest.permission.RECORD_AUDIO) },
+                    inForeground = { inForeground },
+                )
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        inForeground = true
+    }
+
     override fun onStop() {
         super.onStop()
+        inForeground = false
         NativeAudio.stop()   // never leave the mic open in the background
     }
 }
@@ -93,12 +106,29 @@ private fun currentOutput(context: Context): Output {
 }
 
 @Composable
-private fun LatencyGate(hasMic: Boolean, requestMic: () -> Unit) {
+private fun LatencyGate(hasMic: Boolean, requestMic: () -> Unit, inForeground: () -> Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var running by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf<AudioStats?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf(currentOutput(context)) }
+    // The fastest mic configuration found by the sweep; Unprocessed mono until then.
+    // VoicePerformance until measured: it is the preset Android designed for live
+    // monitoring, and on the first phone tested (Honor X9c) Unprocessed -- the
+    // obvious choice for an app that does its own processing -- was the only
+    // preset kept off the fast path, costing 20 ms. Once the sweep has run, the
+    // phone's own fastest setting is remembered.
+    val prefs = remember { context.getSharedPreferences("latency", Context.MODE_PRIVATE) }
+    var best by remember {
+        mutableStateOf(
+            (MicPreset.entries.firstOrNull { it.value == prefs.getInt("preset", -1) }
+                ?: MicPreset.VOICE_PERFORMANCE) to prefs.getInt("channels", 1)
+        )
+    }
+    var sweeping by remember { mutableStateOf(false) }
+    var sweepStep by remember { mutableStateOf("") }
+    var sweepResults by remember { mutableStateOf<List<SweepResult>>(emptyList()) }
+    val scope = rememberCoroutineScope()
 
     // Poll the native side a few times a second while running.
     LaunchedEffect(running) {
@@ -148,7 +178,7 @@ private fun LatencyGate(hasMic: Boolean, requestMic: () -> Unit) {
                 if (running) {
                     NativeAudio.stop(); running = false
                 } else {
-                    val r = NativeAudio.start()
+                    val r = NativeAudio.start(best.first.value, best.second)
                     if (r == 0) {
                         // Muted on the emulator: its "speaker" is the Mac's, beside the Mac's mic.
                         NativeAudio.setGain(if (output == Output.NONE) 0f else 1f)
@@ -158,7 +188,7 @@ private fun LatencyGate(hasMic: Boolean, requestMic: () -> Unit) {
                     }
                 }
             },
-            enabled = canStart || running,
+            enabled = (canStart || running) && !sweeping,
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Palette.accent, contentColor = Palette.bg),
@@ -180,6 +210,38 @@ private fun LatencyGate(hasMic: Boolean, requestMic: () -> Unit) {
             )
         }
         message?.let { Text(it, color = Palette.warn, fontSize = 14.sp) }
+
+        OutlinedButton(
+            onClick = {
+                if (!hasMic) { requestMic(); return@OutlinedButton }
+                sweeping = true
+                scope.launch {
+                    val results = sweep(inForeground) { sweepStep = it }
+                    if (results == null) {
+                        message = "Sweep stopped because AURA left the screen -- Android mutes the " +
+                            "microphone for background apps, so those readings would be meaningless. Run it again."
+                    } else {
+                        sweepResults = results
+                        results.filter { it.roundTripMs != null }.minByOrNull { it.roundTripMs!! }?.let {
+                            best = it.preset to it.channels
+                            prefs.edit().putInt("preset", it.preset.value).putInt("channels", it.channels).apply()
+                        }
+                    }
+                    sweeping = false
+                }
+            },
+            enabled = canStart && !running && !sweeping,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(18.dp),
+        ) {
+            Text(if (sweeping) "Testing $sweepStep…" else "Find fastest setting", color = Palette.accent, fontSize = 15.sp)
+        }
+        Text(
+            "Tries every microphone mode silently and keeps the fastest. Start listening then uses it " +
+                "(now: ${best.first.label}, ${if (best.second == 2) "stereo" else "mono"}).",
+            color = Palette.text2, fontSize = 12.sp,
+        )
+        if (sweepResults.isNotEmpty()) SweepTable(sweepResults, best)
 
         stats?.takeIf { running }?.let { s -> Results(s, output) }
     }
@@ -237,5 +299,66 @@ private fun Row2(label: String, value: String, ok: Boolean? = null) {
         Text(label, color = Palette.text2, fontSize = 14.sp)
         Text(value, fontSize = 14.sp,
             color = when (ok) { true -> Palette.good; false -> Palette.warn; null -> Palette.text })
+    }
+}
+
+
+/**
+ * Try every mic preset in mono and stereo, silently, and measure each.
+ *
+ * Which combination reaches a phone's fast capture path is up to its driver and
+ * is not documented anywhere, so the only reliable answer is to ask the phone.
+ * Gain is zero throughout: volume has no effect on latency, and twenty restarts
+ * in a row would be unpleasant to listen to.
+ */
+/** Returns null if the app left the foreground: its readings would be from a muted mic. */
+private suspend fun sweep(stillInFront: () -> Boolean, progress: (String) -> Unit): List<SweepResult>? {
+    val results = mutableListOf<SweepResult>()
+    for (preset in MicPreset.entries) {
+        for (channels in listOf(1, 2)) {
+            if (!stillInFront()) { NativeAudio.stop(); return null }
+            progress("${preset.label} ${if (channels == 2) "stereo" else "mono"}")
+            val r = NativeAudio.start(preset.value, channels)
+            if (r != 0) {
+                results += SweepResult(preset, channels, null, -1.0, -1.0, false, false, error = r)
+                continue
+            }
+            NativeAudio.setGain(0f)
+            delay(1200)   // let the driver's latency estimate settle
+            val samples = List(4) { delay(250); AudioStats.from(NativeAudio.stats()) }
+            NativeAudio.stop()
+            if (!stillInFront()) return null   // left mid-measurement: discard everything
+            val trips = samples.mapNotNull { it.roundTripMs }.sorted()
+            val last = samples.last()
+            results += SweepResult(
+                preset, channels, trips.getOrNull(trips.size / 2), last.inputMs, last.outputMs,
+                last.inputLowLatency, last.inputExclusive,
+            )
+            delay(300)
+        }
+    }
+    return results
+}
+
+@Composable
+private fun SweepTable(results: List<SweepResult>, best: Pair<MicPreset, Int>) {
+    Card(title = "Fastest settings on this phone") {
+        val ranked = results.sortedBy { it.roundTripMs ?: Double.MAX_VALUE }
+        for (r in ranked) {
+            val chosen = r.preset == best.first && r.channels == best.second
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "${if (chosen) "▸ " else ""}${r.preset.label} ${if (r.channels == 2) "st" else "mono"}",
+                    color = if (chosen) Palette.good else Palette.text2, fontSize = 13.sp,
+                )
+                Text(
+                    if (r.roundTripMs == null) "failed (${r.error})"
+                    else "%.1f ms  (mic %.1f%s)".format(
+                        r.roundTripMs, r.inputMs, if (r.inputFast) ", fast" else "",
+                    ),
+                    color = if (chosen) Palette.good else Palette.text, fontSize = 13.sp,
+                )
+            }
+        }
     }
 }

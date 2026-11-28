@@ -35,7 +35,13 @@ public:
         auto *out = static_cast<float *>(outputData);
         const int n = std::min(numInputFrames, numOutputFrames);
         const float g = gain.load(std::memory_order_relaxed);
-        for (int i = 0; i < n; ++i) out[i] = in[i] * g;
+        if (inChannels == 2) {
+            // Some drivers only grant the fast capture path at the mic's native
+            // channel count; fold stereo to mono rather than lose it.
+            for (int i = 0; i < n; ++i) out[i] = 0.5f * (in[2 * i] + in[2 * i + 1]) * g;
+        } else {
+            for (int i = 0; i < n; ++i) out[i] = in[i] * g;
+        }
         // Input can briefly lag output; pad with silence rather than replaying.
         if (numOutputFrames > n) std::memset(out + n, 0, sizeof(float) * (numOutputFrames - n));
         callbacks.fetch_add(1, std::memory_order_relaxed);
@@ -50,6 +56,7 @@ public:
         disconnected.store(true);
     }
 
+    int inChannels = 1;   // set before start, read-only in the callback
     std::atomic<float> gain{1.0f};
     std::atomic<long> callbacks{0};
     std::atomic<bool> disconnected{false};
@@ -80,10 +87,11 @@ extern "C" {
 
 // Returns 0 on success, or an oboe::Result code.
 JNIEXPORT jint JNICALL
-Java_com_aura_selectiveawareness_NativeAudio_start(JNIEnv *, jobject) {
+Java_com_aura_selectiveawareness_NativeAudio_start(JNIEnv *, jobject, jint preset, jint channels) {
     std::lock_guard<std::mutex> lock(gLock);
     closeAll();
     gDuplex = std::make_shared<Passthrough>();
+    gDuplex->inChannels = channels == 2 ? 2 : 1;
 
     // Output first: it decides the sample rate, and the input then matches it
     // so nothing has to be resampled in the callback.
@@ -106,11 +114,13 @@ Java_com_aura_selectiveawareness_NativeAudio_start(JNIEnv *, jobject) {
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
         ->setSharingMode(oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::Float)
-        ->setChannelCount(oboe::ChannelCount::Mono)
+        ->setChannelCount(gDuplex->inChannels)
         ->setSampleRate(gOut->getSampleRate())
-        // Unprocessed: no automatic gain, noise suppression or echo cancelling.
-        // AURA does its own processing and needs the room as it is.
-        ->setInputPreset(oboe::InputPreset::Unprocessed)
+        // Which preset reaches the fast capture path is up to each phone's
+        // driver. Unprocessed is what AURA wants (no automatic gain or noise
+        // suppression); VoicePerformance exists for live monitoring and is
+        // often the one routed fast. The app sweeps them and keeps the fastest.
+        ->setInputPreset(static_cast<oboe::InputPreset>(preset))
         // Input must hold at least one output burst's worth for the duplex
         // helper to read a full block each callback.
         ->setBufferCapacityInFrames(gOut->getBufferCapacityInFrames() * 2);
@@ -151,12 +161,15 @@ Java_com_aura_selectiveawareness_NativeAudio_setGain(JNIEnv *, jobject, jfloat g
 //   [6] exclusive / MMAP (1/0)   [7] low-latency mode granted (1/0)
 //   [8] AAudio (1) or OpenSL (0) [9] output xruns
 //   [10] callbacks so far
+//   [11] input low-latency (1/0)   [12] output low-latency (1/0)
+//   [13] input exclusive (1/0)     [14] output exclusive (1/0)
+//   [15] input channels actually granted
 // Latencies are the driver's own estimates (-1 when unavailable). They cover
 // the phone's audio path but not Bluetooth, which adds 100-200 ms on top.
 JNIEXPORT jdoubleArray JNICALL
 Java_com_aura_selectiveawareness_NativeAudio_stats(JNIEnv *env, jobject) {
     std::lock_guard<std::mutex> lock(gLock);
-    double v[11] = {0, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0};
+    double v[16] = {0, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     if (gDuplex && gOut && gIn) {
         v[0] = 1;
         v[1] = gDuplex->disconnected.load() ? 1 : 0;
@@ -172,9 +185,14 @@ Java_com_aura_selectiveawareness_NativeAudio_stats(JNIEnv *env, jobject) {
         auto x = gOut->getXRunCount();
         v[9] = x ? x.value() : -1;
         v[10] = static_cast<double>(gDuplex->callbacks.load());
+        v[11] = gIn->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? 1 : 0;
+        v[12] = gOut->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? 1 : 0;
+        v[13] = gIn->getSharingMode() == oboe::SharingMode::Exclusive ? 1 : 0;
+        v[14] = gOut->getSharingMode() == oboe::SharingMode::Exclusive ? 1 : 0;
+        v[15] = gIn->getChannelCount();
     }
-    jdoubleArray arr = env->NewDoubleArray(11);
-    env->SetDoubleArrayRegion(arr, 0, 11, v);
+    jdoubleArray arr = env->NewDoubleArray(16);
+    env->SetDoubleArrayRegion(arr, 0, 16, v);
     return arr;
 }
 
