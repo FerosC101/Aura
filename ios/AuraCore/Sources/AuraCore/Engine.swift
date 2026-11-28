@@ -66,6 +66,27 @@ public final class AuraProcessor: @unchecked Sendable {
     public let nameSpotter: NameSpotter
     let anc: ANCSimulator
 
+    #if canImport(SoundAnalysis)
+    /// Apple's on-device classifier, when it is available and switched on.
+    /// The DSP classifier keeps running underneath: it is the fallback until
+    /// the first neural result arrives, and the only source on a platform
+    /// where SoundAnalysis is missing. See SoundAnalysisClassifier.swift.
+    public private(set) var neural: SoundAnalysisClassifier?
+
+    /// Turn the neural backend on or off. Returns why it could not start, or
+    /// nil on success -- never fails silently, because a quiet fallback to the
+    /// DSP classifier is indistinguishable from a neural model doing well.
+    @discardableResult
+    public func useNeuralClassifier(_ on: Bool) -> String? {
+        if !on { neural?.stop(); neural = nil; return nil }
+        if let n = neural, n.isAvailable { return nil }
+        let n = SoundAnalysisClassifier(sampleRate: sampleRate)
+        guard n.isAvailable else { return n.unavailableReason ?? "unavailable" }
+        neural = n
+        return nil
+    }
+    #endif
+
     // Main thread -> audio thread.
     private let settingsLock = OSAllocatedUnfairLock(initialState: Settings())
     private var cached = Settings()
@@ -183,7 +204,7 @@ public final class AuraProcessor: @unchecked Sendable {
         separator.separate(src)
         let t1 = DispatchTime.now().uptimeNanoseconds
 
-        let events: [SoundEvent] = separator.outputs[0].withUnsafeBufferPointer { p0 in
+        var events: [SoundEvent] = separator.outputs[0].withUnsafeBufferPointer { p0 in
             separator.outputs[1].withUnsafeBufferPointer { p1 in
                 separator.outputs[2].withUnsafeBufferPointer { p2 in
                     separator.outputs[3].withUnsafeBufferPointer { p3 in
@@ -194,6 +215,20 @@ public final class AuraProcessor: @unchecked Sendable {
             }
         }
         let t2 = DispatchTime.now().uptimeNanoseconds
+
+        // The neural backend sees the same mix, one hop at a time, through a
+        // lock-free ring; it answers on its own thread about once a second.
+        // Until it has an answer -- and on any platform without it -- the DSP
+        // result above stands.
+        #if canImport(SoundAnalysis)
+        if let neural {
+            neural.submit(src, count: hop)
+            if neural.hasResult {
+                let latest = neural.latest()
+                if !latest.isEmpty { events = latest.map { SoundEvent($0.category, confidence: $0.confidence, levelDB: levelDB(src, hop)) } }
+            }
+        }
+        #endif
 
         handOffSpeech()
         var ctx = cached.context

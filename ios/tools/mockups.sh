@@ -12,8 +12,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-NAME="${1:-iPhone 17 Pro}"
-DEVICE=$(xcrun simctl list devices available | grep -E "^    $NAME \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
+# Device names come and go with each Xcode release -- "iPhone 17 Pro" stopped
+# existing when 18 shipped -- so fall back to the newest Pro available rather
+# than failing on a name that was correct when this was written.
+NAME="${1:-}"
+pick() { xcrun simctl list devices available | grep -E "^    $1 \(" | tail -1 | grep -oE "[0-9A-F-]{36}"; }
+if [ -n "$NAME" ]; then DEVICE=$(pick "$NAME"); else
+  for candidate in "iPhone 18 Pro" "iPhone 17 Pro" "iPhone 16 Pro"; do
+    DEVICE=$(pick "$candidate"); [ -n "$DEVICE" ] && NAME=$candidate && break
+  done
+fi
+if [ -z "${DEVICE:-}" ]; then echo "no matching simulator${NAME:+ for '$NAME'}" >&2; exit 1; fi
 OUT=screenshots/presentation
 BUNDLE=com.aura.selectiveawareness
 VOICES="Dr. Reyes,Maria,Ben"

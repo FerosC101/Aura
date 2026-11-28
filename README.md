@@ -228,7 +228,7 @@ so the engine runs on a clean machine with no model download:
 
 | Component | Default | Optional |
 |---|---|---|
-| `SoundClassifier` | DSP evidence, 14 categories, 0.4 ms | YAMNet / PANNs / AST via ONNX (`[onnx]`) — **3.6× the recall on real recordings**, see [BENCHMARKS §1b](docs/BENCHMARKS.md) |
+| `SoundClassifier` | DSP evidence, 14 categories, 0.4 ms | YAMNet / PANNs / AST via ONNX (`[onnx]`); on iOS, Apple's built-in classifier — **74% recall on real recordings vs 14%**, see [BENCHMARKS §1c](docs/BENCHMARKS.md) |
 | `SourceSeparator` | Spectral WOLA, 4 streams | Conv-TasNet / Demucs (`[torch]`) |
 | `SpeakerIdentifier` | MFCC statistics | ECAPA-TDNN (`[speaker]`) |
 | Keyword spotting | DTW templates, no transcription | faster-whisper (`[asr]`) |

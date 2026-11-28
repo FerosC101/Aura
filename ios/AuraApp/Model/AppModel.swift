@@ -24,6 +24,13 @@ final class AppModel {
     /// Bumped whenever a mixer row's answer could change.
     private(set) var mixRevision = 0
 
+    /// Whether Apple's on-device classifier is driving the scene right now,
+    /// and why not when it is not. Shown in Insights rather than kept quiet:
+    /// a silent fallback to the DSP classifier looks exactly like a neural
+    /// model running well.
+    private(set) var neuralActive = false
+    private(set) var neuralNote: String?
+
     let audio: AudioController
     private let rowPolicy = PolicyEngine()   // for the UI; the audio thread owns its own
     private var poll: Timer?
@@ -39,6 +46,7 @@ final class AppModel {
                 if let self {
                     let ctx = self.policyContext(), safety = self.profile.safetySet
                     proc.update { $0.context = ctx; $0.safetyEnabled = safety }
+                    self.applyClassifier(to: proc)
                 }
                 return proc
             }
@@ -150,11 +158,38 @@ final class AppModel {
 
     // MARK: - Listening
 
+    /// Which classifier a source deserves.
+    ///
+    /// The DSP classifier is a port of the Python reference and was tuned
+    /// against `aura/demo/synth.py`; it scores 5/5 on the scripted scenes and
+    /// 14% on real recordings. Apple's classifier is the reverse -- trained on
+    /// real audio, it hears a television in the clinic scene and misses the
+    /// synthesised doctor entirely.
+    ///
+    /// So the backend follows the *source*, not a preference: scripted scenes
+    /// keep the classifier that was built for them, and the microphone gets
+    /// the one that was trained on rooms. Neither is better in general; they
+    /// were fitted to different worlds.
+    private func applyClassifier(to proc: AuraProcessor) {
+        #if canImport(SoundAnalysis)
+        let wantNeural: Bool
+        switch listening {
+        case .live: wantNeural = true
+        case .demo, .off: wantNeural = false
+        }
+        let reason = proc.useNeuralClassifier(wantNeural)
+        neuralActive = wantNeural && reason == nil
+        neuralNote = wantNeural ? reason : nil
+        if let reason { flash("Using the built-in classifier: \(reason)") }
+        #endif
+    }
+
     func startLive() async {
         if AudioController.micPermission == .undetermined { _ = await AudioController.requestMic() }
         do {
             try audio.startLive()
             listening = .live
+            applyClassifier(to: processor)
             startPolling()
         } catch {
             alert = error.localizedDescription
@@ -168,6 +203,7 @@ final class AppModel {
         do {
             try audio.startDemo(samples, key: scene.key, comparison: comparison)
             listening = .demo(scene.key)
+            applyClassifier(to: processor)
             startPolling()
         } catch {
             alert = error.localizedDescription
@@ -182,6 +218,9 @@ final class AppModel {
     func stop() {
         audio.stop()
         listening = .off
+        // Releases the analyser and its thread; nothing should be listening
+        // to a microphone that is no longer open.
+        applyClassifier(to: processor)
         poll?.invalidate()
         poll = nil
         scene = SceneSnapshot()

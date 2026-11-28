@@ -37,10 +37,27 @@ Two caveats before calling this solved:
 
 - **50% recall is better, not good.** `vehicle_horn` — the class most worth
   getting right — still only reaches 3/8, usually lost to `engine_noise`.
-- **None of this is on the phone.** `AuraCore` has no ONNX or Core ML backend;
-  the iOS app runs the DSP classifier, so the 14% figure is what ships on
-  device today. Porting this is the single highest-value piece of work
-  outstanding.
+- **This is the Python path.** For what the phone now runs, see below.
+
+**On the phone, this is answered.** `AuraCore` hosts Apple's built-in
+`SNClassifySoundRequest`, which reaches **74% recall at 4.5% false alarms** on
+the same held-out fold, with `vehicle_horn` and `emergency_siren` both 8/8 —
+[BENCHMARKS.md §1c](BENCHMARKS.md). It costs no bundle size and no download.
+The live microphone uses it; the scripted demo scenes keep the DSP classifier,
+because each is poor in the other's world.
+
+What is still open:
+
+- **`helicopter` is 0/8 and `washing_machine` 2/8** on every backend. Both are
+  taxonomy-boundary disputes — AudioSet has no washing machine, and the engine
+  family outscores `mechanical_noise` on rotors — rather than detection
+  failures.
+- **Measured on macOS, not iOS.** Same API, same classifier identifier, but no
+  number here was taken on a phone.
+- **The speech path is still unvalidated on real audio.** ESC-50 contains no
+  speech, so Person Lock, Name Awareness and Voice Focus — the flagship — rest
+  entirely on the synthesiser. LibriSpeech or AMI mixed with a noise corpus is
+  the missing measurement, and it is now the largest one.
 
 ## 2. Validation uses synthetic audio
 

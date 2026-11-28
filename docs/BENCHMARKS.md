@@ -212,6 +212,67 @@ recordings cannot read the synthesiser, which is the §1a finding seen in a
 mirror: the fixture and the real world are far apart, and a system tuned on
 either alone will not survive the other.
 
+### 1c. On the phone: Apple's built-in classifier
+
+Neither §1a nor §1b ships on iOS. `AuraCore` had no neural backend at all, so
+the device ran the DSP classifier and its 14%. Porting YAMNet would have meant
+bundling a 15 MB model and an inference runtime.
+
+`SNClassifySoundRequest` is already on every iPhone: 303 classes trained on
+real audio, no model file, no download.
+`AuraCore/Sources/AuraCore/SoundAnalysisClassifier.swift` maps 78 of those
+classes onto the AURA taxonomy and runs them off the render thread.
+
+**ESC-50 fold 5, held out, same clips as §1a and §1b:**
+
+| | DSP (Python & Swift) | YAMNet / ONNX (Python) | **SoundAnalysis (Swift)** |
+|---|---:|---:|---:|
+| Clip recall | 10/72 = **14%** | 36/72 = 50% | 53/72 = **74%** |
+| Safety-critical false alarms | 74/376 = **19.7%** | 2/376 = **0.5%** | 17/376 = 4.5% |
+
+| ESC-50 class | AURA category | DSP | YAMNet | SoundAnalysis |
+|---|---|---:|---:|---:|
+| `car_horn` | `vehicle_horn` | **0/8** | 3/8 | **8/8** |
+| `siren` | `emergency_siren` | 3/8 | 5/8 | **8/8** |
+| `hand_saw` | `mechanical_noise` | 0/8 | 6/8 | **8/8** |
+| `clock_alarm` | `alarm` | 0/8 | 8/8 | 7/8 |
+| `engine` | `engine_noise` | 6/8 | 5/8 | 7/8 |
+| `vacuum_cleaner` | `mechanical_noise` | 0/8 | 5/8 | 7/8 |
+| `chainsaw` | `mechanical_noise` | 1/8 | 4/8 | 6/8 |
+| `washing_machine` | `mechanical_noise` | 0/8 | 0/8 | 2/8 |
+| `helicopter` | `mechanical_noise` | 0/8 | 0/8 | 0/8 |
+
+`vehicle_horn` goes from **0/8 to 8/8**, and `emergency_siren` to 8/8. Those
+are the two classes the Walk-mode shield icons promise, and the two the DSP
+classifier was worst at. Apple raises more false alerts than YAMNet (4.5% vs
+0.5%) — it is readier to call something an alarm — so the 0.35 threshold in
+`SoundAnalysisClassifier` is worth revisiting if that trade matters more than
+the last few points of recall.
+
+Reproduce with `swift test --filter ESC50Tests` once ESC-50 is present
+(`python scripts/eval_esc50.py --download`). The test asserts recall stays
+above 14% and false alarms below 19.7% — if the backend ever stops beating the
+classifier it replaces, the build fails.
+
+**Which backend runs when.** Not a preference; it follows the audio source:
+
+| Source | Classifier | Why |
+|---|---|---|
+| Demo scene | DSP | Tuned on `aura/demo/synth.py`; 5/5 on the scripted scenes |
+| Live microphone | SoundAnalysis | Trained on real rooms, which is what a microphone hears |
+
+The two are fitted to different worlds and each is poor in the other's. Apple's
+classifier hears `music 65%` in the clinic scene and misses the synthesised
+doctor entirely; the DSP classifier handles that scene 5/5 and finds no car
+horn in forty real recordings of one. `AppModel.applyClassifier(to:)` is the
+only place that decides, and it reports a reason rather than falling back
+quietly.
+
+**Measured on macOS.** iOS uses the same API and classifier identifier, but
+these numbers were taken on an M-series Mac, not a phone. The 1906 s the sweep
+took is harness cost — a fresh analyser per clip with a settling wait — not
+runtime cost.
+
 ## 2. Source separation
 
 `scripts/eval_separation.py`. Masks are estimated from a five-source mixture and
