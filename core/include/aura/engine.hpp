@@ -9,15 +9,27 @@
 // Person Lock and Name Awareness run elsewhere (Phase 2) and report in through
 // setSemantic(), which is lock-free.
 //
-// Latency: this design adds about two hops -- one to collect a block, one for
-// the separator's 50% overlap -- so 40 ms at 48 kHz, on top of the device's
-// own. See algorithmicDelayMS() and docs/LIMITATIONS.md.
+// Two audible paths over the same analysis:
+//
+//  * Path::Stream, the original: the separator's four streams are resynthesised
+//    and mixed. Faithful to the Swift and Python engines, and it can pull one
+//    voice out of babble -- but it adds two hops, 40 ms at 48 kHz: one to
+//    collect a block, one for the separator's 50% overlap.
+//
+//  * Path::LowDelay, the hearing-aid split: the same analysis runs on 20 ms
+//    blocks off to the side, and the microphone signal reaches the ear through
+//    a 13-band zero-delay EQ whose gains follow the analysis. Nothing audible
+//    waits for a block, so the engine adds no delay of its own. What it gives
+//    up is separating sounds that share a band -- a voice from the babble
+//    around it -- because that needs the separator's resynthesis, and the
+//    resynthesis is where the 40 ms comes from.
 #pragma once
 
 #include <array>
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "aura/classifier.hpp"
@@ -30,6 +42,9 @@ namespace aura {
 /// How the input reaches the listener. Raw and ANC bypass AURA so the three
 /// can be compared honestly on the same material.
 enum class Comparison : uint8_t { Raw, ANC, Aura };
+
+/// Which audible path the engine uses; see the note at the top of this file.
+enum class Path : uint8_t { Stream, LowDelay };
 
 struct EngineSettings {
     PolicyContext context;
@@ -78,7 +93,13 @@ private:
 
 class Engine {
 public:
-    explicit Engine(float sampleRate = 48000, float hopSeconds = 0.02f);
+    explicit Engine(float sampleRate = 48000, float hopSeconds = 0.02f, Path path = Path::Stream);
+
+    /// The low-delay EQ: 13 bands at 2/3-octave spacing, Q 1.1 -- chosen by
+    /// measurement as the layout that hits its targets to within 0.2 dB on
+    /// average and ripples less than 1 dB between centres.
+    static std::vector<float> lowDelayCentres();
+    static constexpr float kLowDelayQ = 1.1f;
 
     /// The hop nearest `seconds` of the form {1,3,5,15} * 2^k. 48 kHz gives
     /// exactly 960 (20 ms). Kept identical to the Swift engine's choice.
@@ -87,9 +108,16 @@ public:
     int hop() const { return hop_; }
     float sampleRate() const { return sampleRate_; }
     float hopMS() const { return 1000.0f * float(hop_) / sampleRate_; }
-    /// Delay the engine adds beyond the device: block collection plus the
-    /// separator's overlap.
+    Path path() const { return path_; }
+    /// Delay the stream path adds beyond the device: block collection plus the
+    /// separator's overlap. The low-delay path adds none; see addedDelayMS().
     float algorithmicDelayMS() const { return 1000.0f * float(hop_ + separator_.algorithmicDelaySamples()) / sampleRate_; }
+    /// What this engine actually adds between microphone and ear.
+    float addedDelayMS() const { return path_ == Path::Stream ? algorithmicDelayMS() : 0.0f; }
+    /// How long after a sound starts the low-delay EQ can react to it: the
+    /// analysis needs a full block. This is reaction time, not audio delay --
+    /// the sound itself is never held back.
+    float decisionLagMS() const { return hopMS(); }
 
     // UI thread.
     void setSettings(const EngineSettings &s);
@@ -109,16 +137,30 @@ public:
     /// Both must be called from the same (audio) thread.
     void pushInput(const float *x, int n);
     void pullOutput(float *y, int n);
+    /// Any callback size, either path: n samples in, n samples out.
+    void process(const float *x, float *y, int n);
     void flush();
 
+    /// The low-delay EQ's current gains, one per band of lowDelayCentres().
+    const std::vector<float> &lowDelayBandDB() const { return ldNow_; }
+
     const SourceSeparator &separator() const { return separator_; }
+    const AudioMixer &mixer() const { return mixer_; }
+    /// The gains the low-delay EQ is gliding towards, from the latest decision.
+    const std::vector<float> &lowDelayTargetDB() const { return ldTo_; }
 
 private:
+    void readSettings();
+    void analyse(const float *src, bool bypass, float inDB);
+    void processLowDelay(const float *x, float *y, int n);
+    void analyseLowDelay(const float *hop);
+    void lowDelayTargets(bool bypass);
     void publish(float inDB, float outDB);
     static float levelDB(const float *x, int n);
 
     float sampleRate_;
     int hop_;
+    Path path_;
     SourceSeparator separator_;
     SoundClassifier classifier_;
     PolicyEngine policy_;
@@ -142,6 +184,16 @@ private:
     int waveHead_ = 0;
     long frames_ = 0;
     int dropouts_ = 0;
+
+    // Low-delay path.
+    static constexpr int kSubBlock = 48;   // 1 ms: how often the EQ gains glide
+    BandShaper eq_;
+    SampleLimiter ldLimiter_;
+    std::vector<std::pair<int, int>> ldBins_;            // analysis bins per band
+    std::vector<std::vector<float>> ldCategoryWeight_;  // per category, per band
+    std::vector<float> ldFrom_, ldTo_, ldNow_;
+    int ldPos_ = 0;
+    float ldOutPeak_ = 0, ldOutEnergy_ = 0;
 };
 
 }  // namespace aura

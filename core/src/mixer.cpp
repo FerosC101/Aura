@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include "aura/dsp.hpp"
 #include "aura/taxonomy.hpp"
@@ -12,8 +13,17 @@ namespace aura {
 
 // ---------------------------------------------------------------- BandShaper
 
-BandShaper::BandShaper(float sampleRate) : sampleRate_(sampleRate) {
-    for (int b = 0; b < kBands; ++b) coeffs_[b] = peaking(kCentres[b], kQ, 0, sampleRate);
+BandShaper::BandShaper(float sampleRate)
+    : BandShaper(sampleRate, std::vector<float>(kCentres.begin(), kCentres.end()), 0.9f) {}
+
+BandShaper::BandShaper(float sampleRate, std::vector<float> centres, float q)
+    : sampleRate_(sampleRate), q_(q), centres_(std::move(centres)) {
+    const int n = bands();
+    coeffs_.resize(n);
+    for (int b = 0; b < n; ++b) coeffs_[b] = peaking(centres_[b], q_, 0, sampleRate);
+    z1_.assign(n, 0);
+    z2_.assign(n, 0);
+    target_.assign(n, 0);
     interactionInverse();
 }
 
@@ -26,7 +36,7 @@ BandShaper::Coeffs BandShaper::peaking(float f, float q, float gainDB, float sr)
     return {(1 + alpha * a) / a0, -2 * c / a0, (1 - alpha * a) / a0, -2 * c / a0, (1 - alpha / a) / a0};
 }
 
-double BandShaper::responseDB(const std::array<Coeffs, kBands> &cs, float f, float sr) {
+double BandShaper::responseDB(const std::vector<Coeffs> &cs, float f, float sr) {
     const double w = 2 * M_PI * double(f) / double(sr);
     const double cw = std::cos(w), sw = std::sin(w), c2 = std::cos(2 * w), s2 = std::sin(2 * w);
     double db = 0;
@@ -41,45 +51,48 @@ double BandShaper::responseDB(const std::array<Coeffs, kBands> &cs, float f, flo
 /// Measure each band's effect on every centre and invert, so band gains can
 /// be solved for rather than guessed. Gauss-Jordan with partial pivoting.
 void BandShaper::interactionInverse() {
-    constexpr int n = kBands;
+    const int n = bands();
     const float probe = 6;
-    double m[n][2 * n] = {};
+    std::vector<double> m(size_t(n) * 2 * n, 0.0);
+    auto at = [&](int r, int c) -> double & { return m[size_t(r) * 2 * n + c]; };
+    std::vector<Coeffs> cs(n);
     for (int j = 0; j < n; ++j) {
-        std::array<Coeffs, kBands> cs;
-        for (int b = 0; b < n; ++b) cs[b] = peaking(kCentres[b], kQ, b == j ? probe : 0, sampleRate_);
-        for (int i = 0; i < n; ++i) m[i][j] = responseDB(cs, kCentres[i], sampleRate_) / probe;
+        for (int b = 0; b < n; ++b) cs[b] = peaking(centres_[b], q_, b == j ? probe : 0, sampleRate_);
+        for (int i = 0; i < n; ++i) at(i, j) = responseDB(cs, centres_[i], sampleRate_) / probe;
     }
-    for (int i = 0; i < n; ++i) m[i][n + i] = 1;
+    for (int i = 0; i < n; ++i) at(i, n + i) = 1;
     bool ok = true;
     for (int col = 0; col < n && ok; ++col) {
         // First of the largest pivots, as Swift's max(by:) picks.
         int p = col;
         for (int r = col + 1; r < n; ++r)
-            if (std::abs(m[r][col]) > std::abs(m[p][col])) p = r;
-        if (std::abs(m[p][col]) <= 1e-12) { ok = false; break; }
-        if (p != col) for (int k = 0; k < 2 * n; ++k) std::swap(m[col][k], m[p][k]);
-        const double d = m[col][col];
-        for (int k = 0; k < 2 * n; ++k) m[col][k] /= d;
+            if (std::abs(at(r, col)) > std::abs(at(p, col))) p = r;
+        if (std::abs(at(p, col)) <= 1e-12) { ok = false; break; }
+        if (p != col) for (int k = 0; k < 2 * n; ++k) std::swap(at(col, k), at(p, k));
+        const double d = at(col, col);
+        for (int k = 0; k < 2 * n; ++k) at(col, k) /= d;
         for (int r = 0; r < n; ++r) {
             if (r == col) continue;
-            const double f = m[r][col];
-            for (int k = 0; k < 2 * n; ++k) m[r][k] -= f * m[col][k];
+            const double f = at(r, col);
+            for (int k = 0; k < 2 * n; ++k) at(r, k) -= f * at(col, k);
         }
     }
+    decouple_.assign(size_t(n) * n, 0.0);
     for (int i = 0; i < n; ++i)
-        for (int j = 0; j < n; ++j) decouple_[i][j] = ok ? m[i][n + j] : (i == j ? 1 : 0);
+        for (int j = 0; j < n; ++j) decouple_[size_t(i) * n + j] = ok ? at(i, n + j) : (i == j ? 1 : 0);
 }
 
-void BandShaper::setGains(const std::array<float, kBands> &g) {
+void BandShaper::setGains(const float *g) {
+    const int n = bands();
     bool changed = false;
-    for (int i = 0; i < kBands; ++i)
+    for (int i = 0; i < n; ++i)
         if (std::abs(g[i] - target_[i]) >= 0.05f) changed = true;
     if (!changed) return;
-    for (int i = 0; i < kBands; ++i) target_[i] = clamp(g[i], -40, 12);
-    for (int i = 0; i < kBands; ++i) {
+    for (int i = 0; i < n; ++i) target_[i] = clamp(g[i], -40, 12);
+    for (int i = 0; i < n; ++i) {
         double raw = 0;
-        for (int j = 0; j < kBands; ++j) raw += decouple_[i][j] * double(target_[j]);
-        coeffs_[i] = peaking(kCentres[i], kQ, float(std::max(-48.0, std::min(18.0, raw))), sampleRate_);
+        for (int j = 0; j < n; ++j) raw += decouple_[size_t(i) * n + j] * double(target_[j]);
+        coeffs_[i] = peaking(centres_[i], q_, float(std::max(-48.0, std::min(18.0, raw))), sampleRate_);
     }
 }
 
@@ -91,7 +104,7 @@ float BandShaper::response(float f) const { return float(responseDB(coeffs_, f, 
 
 void BandShaper::process(float *x, int n) {
     if (isFlat()) return;
-    for (int b = 0; b < kBands; ++b) {
+    for (int b = 0; b < bands(); ++b) {
         const auto &c = coeffs_[b];
         double s1 = z1_[b], s2 = z2_[b];
         for (int i = 0; i < n; ++i) {
@@ -106,7 +119,10 @@ void BandShaper::process(float *x, int n) {
     }
 }
 
-void BandShaper::reset() { z1_.fill(0); z2_.fill(0); }
+void BandShaper::reset() {
+    std::fill(z1_.begin(), z1_.end(), 0.0);
+    std::fill(z2_.begin(), z2_.end(), 0.0);
+}
 
 // --------------------------------------------------------------- SoftLimiter
 
@@ -120,6 +136,19 @@ void SoftLimiter::process(float *x, int n) {
     const float target = active_ ? threshold_ / peak : 1.0f;
     gain_ = target < gain_ ? target : target + (gain_ - target) * release_;
     for (int i = 0; i < n; ++i) x[i] *= gain_;
+}
+
+SampleLimiter::SampleLimiter(float sampleRate, float thresholdDB, float releaseMS)
+    : threshold_(std::pow(10.0f, thresholdDB / 20)), release_(std::exp(-1.0f / (sampleRate * releaseMS / 1000))) {}
+
+void SampleLimiter::process(float *x, int n) {
+    for (int i = 0; i < n; ++i) {
+        const float a = std::abs(x[i]);
+        const float target = a > threshold_ ? threshold_ / a : 1.0f;
+        // Instant attack, so nothing passes the threshold; smooth release.
+        gain_ = target < gain_ ? target : target + (gain_ - target) * release_;
+        x[i] *= gain_;
+    }
 }
 
 // ---------------------------------------------------------------- AudioMixer
@@ -154,13 +183,11 @@ void AudioMixer::mix(const float *const *streams, const GainDecision *decisions,
         limiter_.process(out, n);
         return;
     }
-    const Groups g = group(decisions, nd);
+    updateGains(decisions, nd);
     std::fill(out, out + n, 0.0f);
     for (auto kind : {StreamKind::PrimarySpeech, StreamKind::SecondarySpeech, StreamKind::Transient}) {
         const int k = int(kind);
-        const float db = g.has[k] ? g.db[k] : 0.0f;
-        streamGainDB_[k] = db;
-        const float tgt = std::pow(10.0f, db / 20);
+        const float tgt = std::pow(10.0f, streamGainDB_[k] / 20);
         const float prev = streamGain_[k];
         const float *s = streams[k];
         const int ns = std::min(n, slewSamples_);
@@ -170,7 +197,20 @@ void AudioMixer::mix(const float *const *streams, const GainDecision *decisions,
         }
         streamGain_[k] = tgt;
     }
-    // Environment: frequency-selective shaping.
+    // Environment: frequency-selective shaping, with the curve set above.
+    const float *e = streams[int(StreamKind::Environment)];
+    std::copy(e, e + n, env_.begin());
+    shaper_.process(env_.data(), n);
+    for (int i = 0; i < n; ++i) out[i] += env_[i];
+    limiter_.process(out, n);
+}
+
+void AudioMixer::updateGains(const GainDecision *decisions, int nd) {
+    const Groups g = group(decisions, nd);
+    for (auto kind : {StreamKind::PrimarySpeech, StreamKind::SecondarySpeech, StreamKind::Transient}) {
+        const int k = int(kind);
+        streamGainDB_[k] = g.has[k] ? g.db[k] : 0.0f;
+    }
     const auto target = environmentBands(decisions, nd);
     for (int b = 0; b < BandShaper::kBands; ++b) {
         // Attenuate fast, recover slowly: a one-frame detection dropout must
@@ -179,14 +219,9 @@ void AudioMixer::mix(const float *const *streams, const GainDecision *decisions,
         bandDB_[b] += rate * (target[b] - bandDB_[b]);
     }
     shaper_.setGains(bandDB_);
-    const float *e = streams[int(StreamKind::Environment)];
-    std::copy(e, e + n, env_.begin());
-    shaper_.process(env_.data(), n);
-    for (int i = 0; i < n; ++i) out[i] += env_[i];
     float sum = 0;
     for (float v : bandDB_) sum += v;
     streamGainDB_[int(StreamKind::Environment)] = sum / float(BandShaper::kBands);
-    limiter_.process(out, n);
 }
 
 /// One gain per scalar stream. Critical decisions take their stream; speech

@@ -5,6 +5,37 @@ prototype that overstates itself is harder to build on than one that does not.
 
 ---
 
+## 0. Latency: solved in the C++ engine, not yet on a device
+
+The Python and Swift engines add 40 ms of their own (a block to collect, a
+block of separator overlap) -- the "~45 ms" in the README. Hear-through
+sounds doubled past about 20 ms total.
+
+The C++ engine's low-delay path adds **0 ms**: analysis runs off to the side
+and the microphone reaches the ear through a zero-delay EQ. On the Honor X9c
+that means roughly 11 ms total instead of about 51 ms. It makes the same
+decisions and keeps the band results within about a decibel of the stream
+path ([BENCHMARKS.md §5a](BENCHMARKS.md)).
+
+Not yet done: running it on a phone. The Android app still pipes the
+microphone straight through; the engine is not wired into it.
+
+## 0a. Care mode quiets the room; it does not yet clarify the voice
+
+Measured per source ([BENCHMARKS.md §5a](BENCHMARKS.md)), in a four-source
+clinic mix -- talker, waiting room, air-conditioning, television -- the
+talker comes out **no louder relative to the room** on either audible path:
+everything drops by about 5 dB together. With a single competitor the talker
+gains about 3-4 dB. The clinic demo's "5/5 as scripted" measures decisions,
+not what reaches the ear.
+
+That gap is the DSP separator's, not the low-delay path's: the stream path,
+which keeps the separator, does no better. Making a doctor clearer in a busy
+clinic needs a separation model that can pull one voice out of others --
+neural, or targeted on an enrolled voice. Until then, do not claim Care mode
+makes speech clearer in a crowded room; claim that it makes the room quieter
+and never touches safety sounds, which is true.
+
 ## 1. The classifier is heuristic, not learned
 
 The default `SoundClassifier` combines DSP features through hand-tuned fuzzy

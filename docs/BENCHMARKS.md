@@ -571,6 +571,66 @@ Live, through CoreAudio, the measured end-to-end figure is **~45 ms**:
 input buffer + 20 ms block + 1.3 ms processing + 20 ms overlap-add delay +
 output buffer. Nothing is excluded to make the number look better.
 
+### 5a. The low-delay path
+
+The stream engine above adds **40 ms** of its own -- 20 ms to collect a block,
+20 ms for the separator's 50% overlap. Hear-through sounds doubled past about
+20 ms total, and on the first Android phone tested (Honor X9c, 11.3 ms on its
+own) the stream engine would land near 51 ms.
+
+The C++ engine in `core/` adds a second audible path, `Path::LowDelay`: the
+same analysis runs on 20 ms blocks off to the side, and the microphone reaches
+the ear through a 13-band zero-delay EQ whose gains follow the analysis --
+the split hearing aids use. Each band's gain is set so the band's energy lands
+where the stream mix would have put it. Tests in `core/tests/test_lowdelay.cpp`.
+
+| | Stream path | **Low-delay path** |
+|---|---:|---:|
+| Delay the engine adds | 40 ms | **0 ms** (output aligned to input at 0 samples, measured) |
+| Reaction time to a new sound | -- | 20 ms (one analysis block; the sound itself is never held) |
+| Engine rumble, PSC scene, 20-300 Hz | -7.0 dB | -6.1 dB |
+| Siren while sounding | +0.6 dB | +0.7 dB (ANC: -8.0) |
+| Decisions | -- | identical, every snapshot of three scenes |
+| Output vs. driver block size | fixed hops | bit-identical at 1, 37, 96, 480, 960, 2000 samples |
+| Compute | 0.14 ms per 20 ms hop | 0.76% of real time |
+
+**What it gives up -- measured, not assumed.** A band filter applies one gain
+to everything in a band, so it cannot lift a voice and cut the babble inside
+that band; only separation can. To see what that costs, the test mixes known
+stems, runs each path, and applies each path's gains to every stem alone,
+giving the gain each *source* received. The method checks itself: its
+prediction for the mixture matches each path's actual output to within
+0.6 dB. Talker over each competitor, averaged over the 500-4000 Hz bands:
+
+| Care mode | Stream path | Low-delay path |
+|---|---:|---:|
+| talker + waiting room: talker over waiting room | +2.8 dB | **+3.8 dB** |
+| clinic, four sources: talker over waiting room | +0.0 dB | -0.1 dB |
+| clinic, four sources: talker over air-conditioning | -0.7 dB | -1.1 dB |
+| clinic, four sources: talker over television | -0.6 dB | -0.6 dB |
+
+The separation the low-delay path cannot do is separation the stream path
+was not delivering: its DSP separator does not pull a voice out of babble in
+the same band on these sources. With a single competitor the low-delay path
+does slightly *better*, because its gains follow the talker in time -- up
+while they speak, down in their pauses.
+
+**And a finding about Care mode itself.** In the four-source clinic mix,
+neither path makes the talker louder than the room: everything comes down by
+about 5 dB together. The clinic scene's "5/5 as scripted" (§6) counts the
+engine's *decisions*; what a listener gets is a quieter room, not a clearer
+doctor. Lifting one voice out of a crowded room needs a real separation model
+-- neural, or targeted on an enrolled voice via ECAPA -- on either path.
+
+**On measurement.** Every engine test since the Python reference measures a
+scene's band change with one Hann-windowed FFT of the whole clip, which
+weights the middle of the clip over its ends. The per-source work exposed
+this: in a 3 s clip where the engine takes ~1.5 s to settle, that method read
+-10.9 dB where the uniformly weighted truth is -4.6. The headline PSC figure
+moves less -- -8.7 dB windowed, -7.0 dB uniform -- and the cross-engine
+comparisons stand, since all three engines are measured the same way. The
+low-delay figures above are uniform.
+
 ## 6. Demo scenes
 
 All five scenes run through the full engine, scored against their declared

@@ -30,6 +30,12 @@ public:
     const float *output(StreamKind k) const { return outputs_[int(k)].data(); }
     const float *const *outputs() const { return outputPtrs_.data(); }
     const std::vector<float> &mask(StreamKind k) const { return masks_[int(k)]; }
+    /// Power spectrum of the last analysis window (bins = hop + 1), and the
+    /// frequency of bin k. With the masks, this gives each stream's energy per
+    /// band without another transform.
+    const std::vector<float> &power() const { return power_; }
+    float binHz() const { return sampleRate_ / float(nfft_); }
+    int bins() const { return bins_; }
 
 private:
     void synthesise(int stream);
