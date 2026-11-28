@@ -54,10 +54,49 @@ What is still open:
   failures.
 - **Measured on macOS, not iOS.** Same API, same classifier identifier, but no
   number here was taken on a phone.
-- **The speech path is still unvalidated on real audio.** ESC-50 contains no
-  speech, so Person Lock, Name Awareness and Voice Focus — the flagship — rest
-  entirely on the synthesiser. LibriSpeech or AMI mixed with a noise corpus is
-  the missing measurement, and it is now the largest one.
+- **The speech path is now measured, and it fails.** See below.
+
+## 1a. Voice Focus does not work on real voices yet
+
+This is the most serious thing on this page, because Voice Focus is the app's
+flagship feature and the assistive-listening positioning rests on it.
+
+`scripts/eval_speech.py` runs Person Lock on 12 real LibriSpeech speakers
+mixed with real ESC-50 backgrounds ([BENCHMARKS.md §3a](BENCHMARKS.md)):
+
+| Condition | Enrolled speaker held |
+|---|---:|
+| synthetic voices (`eval_speaker.py`) | 4/4 = 100% |
+| clean real speech | 16/36 = **44%** |
+| 10 dB SNR | 2/36 = **6%** |
+| 5 dB SNR | 0/36 = **0%** |
+
+Beware any accuracy figure quoted for this: impostors outnumber targets four
+to one, so a system that rejects everyone scores near 80%. At 5 dB it rejects
+every voice including the one it was enrolled on.
+
+Two causes, both real:
+
+1. **The threshold is mis-set for real voices.** `Z_THRESHOLD = 1.5` was
+   chosen where synthetic speakers separated perfectly. On real speech 1.0 is
+   far better — balanced accuracy 80% against 71%. A one-line change, but it
+   is a trade (more wrong-voice enhancement for fewer missed targets), so it
+   has not been made unilaterally.
+2. **The embedder cannot separate real voices.** MFCC statistics give a
+   **10.7% equal error rate** on LibriSpeech, with genuine and impostor scores
+   overlapping. No threshold fixes that; at best one in three impostors still
+   passes.
+
+**Fix:** the ECAPA-TDNN backend — `EngineConfig(speaker_backend="ecapa")` with
+`pip install 'aura-engine[speaker]'`. The interface, the cohort normalisation
+and the fallback reporting are already in place. On iOS there is no built-in
+equivalent to borrow the way §1c borrows Apple's sound classifier, so this
+needs a Core ML speaker-embedding model.
+
+**Until then, do not claim Voice Focus works in a noisy room.** It does not.
+
+- **Name Awareness is still unvalidated on real speech.** It needs a keyword
+  corpus; LibriSpeech transcripts could supply one.
 
 ## 2. Validation uses synthetic audio
 

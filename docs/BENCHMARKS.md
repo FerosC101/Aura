@@ -336,6 +336,89 @@ its own measured `impostor_prior`, blended with the live cohort by shrinkage.
 The threshold of 1.5 sits in the gap between the enrolled speaker at 2.2 and the
 nearest impostor at 0.4.
 
+### 3a. Person Lock on real voices
+
+The numbers above come from four voices produced by a source-filter model with
+no consonants, no room and no microphone. §1a showed what that is worth: the
+classifier scored 13/13 on the same synthesiser and 19% on real recordings.
+
+`scripts/eval_speech.py` runs Person Lock on **LibriSpeech dev-clean** — 12
+real speakers, 60 utterances, 18 minutes — and mixes it with **real ESC-50
+backgrounds**, because the claim is not "tell two voices apart in a quiet
+room" but "hold the person in front of you while a room is talking".
+
+```bash
+python scripts/eval_speech.py --download      # 326 MB
+```
+
+**The embedder does not separate real voices.**
+
+| | synthetic | LibriSpeech |
+|---|---|---|
+| same-speaker similarity | min 1.0000 | min 0.9593 |
+| different-speaker | max 0.9868 | max **0.9956** |
+| overlap | none | **yes** |
+| equal error rate | 0% | **10.7%** |
+
+Every real score is crushed into 0.96–0.99. The MFCC-statistics embedder has
+almost no dynamic range on real speech, and the highest impostor score is
+*above* the lowest genuine one, so no threshold separates them cleanly.
+
+**Person Lock, enrolled on two utterances and tested on held-out ones:**
+
+| Condition | Target locked | Impostor rejected |
+|---|---:|---:|
+| clean | 16/36 = **44%** | 130/132 = 98% |
+| 20 dB SNR | 7/36 = 19% | 127/132 = 96% |
+| 10 dB SNR | 2/36 = 6% | 132/132 = 100% |
+| 5 dB SNR | 0/36 = **0%** | 131/132 = 99% |
+| 0 dB SNR | 1/36 = 3% | 132/132 = 100% |
+
+Read the first column, not an accuracy figure. A naive accuracy looks like
+78–87% only because impostors outnumber targets nearly four to one and the
+system rejects almost everything: at 5 dB it rejects *every* voice including
+the enrolled one. That is a degenerate classifier, not a working one. **Voice
+Focus does not hold its target in noise, and misses it more than half the time
+even in clean studio speech.**
+
+**Is that tuning or the model?** Sweeping the z-threshold on clean audio:
+
+| z-threshold | Target locked | Impostor rejected | Balanced |
+|---:|---:|---:|---:|
+| 0.75 | 100% | 50% | 75% |
+| **1.00** | **94%** | **66%** | **80%** |
+| 1.50 (current) | 44% | 98% | 71% |
+| 2.00 | 0% | 100% | 50% |
+
+Both. The default of 1.5 was chosen against synthetic voices that separated
+perfectly and is badly placed for real ones — moving it to 1.0 takes balanced
+accuracy from 71% to 80% for free. But even the best threshold lets **one
+impostor in three** through, because a 10.7% EER embedder caps what any
+threshold can reach. The real fix is the ECAPA backend
+(`EngineConfig(speaker_backend="ecapa")`, `pip install 'aura-engine[speaker]'`),
+whose interface and fallback reporting already exist.
+
+### 3b. Does the classifier hear real speech at all?
+
+ESC-50 contains no speech, so §1a could not test the category the whole speech
+path depends on. LibriSpeech can. Frame rates, over the same clips:
+
+| Condition | `human_speech` | `crowd_speech` | Top confusion |
+|---|---:|---:|---|
+| synthetic | 93% | — | — |
+| clean real speech | **62%** | 44% | `engine_noise` 41%, `mechanical_noise` 21% |
+| 10 dB SNR | 39% | 50% | `engine_noise` 59%, `music` 50% |
+| 0 dB SNR | **5%** | 40% | `engine_noise` 58%, `music` 50% |
+
+On clean studio recordings of a single person reading, the DSP classifier
+calls it speech in 62% of frames and **engine noise in 41%** — a voice's low
+harmonics read as rumble to a detector tuned on a synthesiser whose speech had
+no consonants. At 0 dB it is 5%, which is to say it cannot find a voice in a
+noisy room at all.
+
+This is the same conclusion as §1c from the other direction, and it is why the
+live microphone now runs Apple's classifier rather than this one.
+
 ## 4. Name Awareness
 
 `scripts/eval_name.py`. One name enrolled from two examples.
