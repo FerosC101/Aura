@@ -90,7 +90,7 @@ Two causes, both real:
 
 **Fix, in Python: done.** The ECAPA-TDNN backend
 (`EngineConfig(speaker_backend="ecapa")`, `pip install 'aura-engine[speaker,torch]'`)
-holds the enrolled speaker **83% of the time at 5 dB** on held-out real
+holds the enrolled speaker **83–86% of the time at 5 dB** on held-out real
 voices, against 25% for the built-in embedder, while rejecting 98% of
 strangers — [BENCHMARKS.md §3c](BENCHMARKS.md). It costs a PyTorch dependency
 and an 80 MB model.

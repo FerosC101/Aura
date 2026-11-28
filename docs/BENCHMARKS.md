@@ -456,14 +456,28 @@ then tested on speakers 13–24, which the tuning never saw
 | clean | 94% | **100%** | 95% |
 | 20 dB SNR | 78% | **100%** | 97% |
 | 10 dB SNR | 58% | **97%** | 94% |
-| 5 dB SNR | 25% | **83%** | 98% |
-| 0 dB SNR | 17% | **81%** | 98% |
+| 5 dB SNR | 25% | **83–86%** | 97–98% |
+| 0 dB SNR | 17% | **72–81%** | 98–99% |
 
 (MFCC column: the tuning set at its own threshold of 1.0, from §3a.) The
 held-out speakers separated cleanly — EER 0.0%, against 3.3% on the tuning
 set — so the true figure for this corpus sits somewhere in that range; twelve
 speakers per set is enough to show the gap between the backends, not to pin
 the EER to a decimal.
+
+**Ranges, not points.** The held-out run was repeated with a different draw of
+ESC-50 backgrounds and gave 86% at 5 dB and 72% at 0 dB, against 83% and 81%
+the first time. With 36 target clips each one is worth about three points, so
+the low-SNR rows are ranges. Every comparison between backends uses the same
+draw, so the gap between them is not affected.
+
+**On the phone, nothing is lost.** `scripts/export_ecapa_coreml.py` converts
+the network to Core ML (float16, 40 MB) and checks the Swift front end in
+`SpeakerFrontEnd.swift` against SpeechBrain: 0.00076 dB worst case, every
+frame count equal, embeddings at cosine 0.999995. Front end plus Core ML gives
+**the same Person Lock result as PyTorch in every row**, on the same held-out
+speakers and noise. The Swift embedder that wires the two into Person Lock is
+not written yet, so the app still runs the MFCC embedder.
 
 **What this is not.** LibriSpeech is read speech recorded close to a good
 microphone, and ESC-50 backgrounds are added digitally. A phone held at arm's
