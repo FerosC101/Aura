@@ -299,7 +299,7 @@ def threshold_sweep(clips: dict[str, list[np.ndarray]], emb, noises: list[np.nda
     """Is the lock mis-tuned, or is the embedder simply not good enough?
 
     Person Lock fires on a standardised margin above the impostor
-    distribution, with Z_THRESHOLD = 1.5. If accepting the enrolled speaker
+    distribution, with Z_THRESHOLD (1.5 originally, now 1.0). If accepting the enrolled speaker
     only needs a lower bar, that is a one-line fix. If no threshold gives a
     usable pair of rates, the embedder caps what any threshold can do and the
     fix is a better model, not a better number.

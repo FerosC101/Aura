@@ -101,12 +101,19 @@ class PersonLockManager:
 
     #: Standardised margin above the impostor distribution needed to lock.
     #:
-    #: Calibrated in scripts/eval_speaker.py: the enrolled speaker scores ~1.7
-    #: and the nearest impostor ~0.4, so 1.5 sits in the gap with headroom on
-    #: both sides. It is paired with the ``best_other`` test below rather than
-    #: used alone, because a single z-threshold is fragile when the impostor
-    #: distribution is narrow.
-    Z_THRESHOLD = 1.5
+    #: Calibrated on real voices in scripts/eval_speech.py (12 LibriSpeech
+    #: speakers, held-out utterances). 1.5 was first chosen against synthetic
+    #: voices, which separated perfectly; on real speech it held the enrolled
+    #: speaker only 44% of the time. 1.0 holds them 94% of the time and still
+    #: rejects 66% of impostors -- 80% balanced against 71%. It trades some
+    #: wrong-voice enhancement for far fewer missed targets, which is the right
+    #: side to err on for a feature whose job is to keep a voice audible.
+    #:
+    #: It is paired with the ``best_other`` test below rather than used alone,
+    #: because a single z-threshold is fragile when the impostor distribution
+    #: is narrow. The embedder's 10.7% EER, not this number, is what limits
+    #: Person Lock now; see BENCHMARKS.md §3a.
+    Z_THRESHOLD = 1.0
     #: Weight given to the backend's prior until live cohort scores accumulate.
     PRIOR_STRENGTH = 12.0
     #: Seconds of speech accumulated before a live match is attempted.

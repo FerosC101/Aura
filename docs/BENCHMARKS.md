@@ -333,8 +333,9 @@ with room, distance and backend, and this embedder's impostor scores cluster at
 0.95 while an ECAPA network's cluster near 0.0. Each backend therefore declares
 its own measured `impostor_prior`, blended with the live cohort by shrinkage.
 
-The threshold of 1.5 sits in the gap between the enrolled speaker at 2.2 and the
-nearest impostor at 0.4.
+On these synthetic voices a threshold of 1.5 sat in the gap between the enrolled
+speaker at 2.2 and the nearest impostor at 0.4. Real voices moved it to 1.0 —
+see §3a.
 
 ### 3a. Person Lock on real voices
 
@@ -386,13 +387,27 @@ even in clean studio speech.**
 | z-threshold | Target locked | Impostor rejected | Balanced |
 |---:|---:|---:|---:|
 | 0.75 | 100% | 50% | 75% |
-| **1.00** | **94%** | **66%** | **80%** |
-| 1.50 (current) | 44% | 98% | 71% |
+| **1.00 (current)** | **94%** | **66%** | **80%** |
+| 1.50 (original) | 44% | 98% | 71% |
 | 2.00 | 0% | 100% | 50% |
 
-Both. The default of 1.5 was chosen against synthetic voices that separated
-perfectly and is badly placed for real ones — moving it to 1.0 takes balanced
-accuracy from 71% to 80% for free. But even the best threshold lets **one
+Both. The original 1.5 was chosen against synthetic voices that separated
+perfectly and was badly placed for real ones. **The default is now 1.0**, in
+both `person_lock.py` and `Speaker.swift`. Measured again at 1.0:
+
+| Condition | Target locked, z = 1.5 | **Target locked, z = 1.0** | Impostor rejected, z = 1.0 |
+|---|---:|---:|---:|
+| clean | 44% | **94%** | 66% |
+| 20 dB SNR | 19% | **78%** | 66% |
+| 10 dB SNR | 6% | **58%** | 80% |
+| 5 dB SNR | 0% | **25%** | 92% |
+| 0 dB SNR | 3% | **17%** | 95% |
+
+The enrolled speaker is now held most of the time down to 10 dB, where before
+it was almost never held at all. The cost is the other column: in clean
+conditions one impostor in three is let through. For a feature whose job is
+to keep a voice audible, wrongly lifting a stranger is the cheaper error than
+losing the person you came to hear — but it is still an error. But even the best threshold lets **one
 impostor in three** through, because a 10.7% EER embedder caps what any
 threshold can reach. The real fix is the ECAPA backend
 (`EngineConfig(speaker_backend="ecapa")`, `pip install 'aura-engine[speaker]'`),

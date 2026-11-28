@@ -67,21 +67,22 @@ mixed with real ESC-50 backgrounds ([BENCHMARKS.md §3a](BENCHMARKS.md)):
 | Condition | Enrolled speaker held |
 |---|---:|
 | synthetic voices (`eval_speaker.py`) | 4/4 = 100% |
-| clean real speech | 16/36 = **44%** |
-| 10 dB SNR | 2/36 = **6%** |
-| 5 dB SNR | 0/36 = **0%** |
+| clean real speech | **94%** (44% before the threshold fix) |
+| 10 dB SNR | **58%** (was 6%) |
+| 5 dB SNR | **25%** (was 0%) |
 
 Beware any accuracy figure quoted for this: impostors outnumber targets four
-to one, so a system that rejects everyone scores near 80%. At 5 dB it rejects
-every voice including the one it was enrolled on.
+to one, so a system that rejects everyone scores near 80%. At the old threshold
+that is exactly what happened: at 5 dB it rejected every voice including the
+one it was enrolled on.
 
 Two causes, both real:
 
-1. **The threshold is mis-set for real voices.** `Z_THRESHOLD = 1.5` was
-   chosen where synthetic speakers separated perfectly. On real speech 1.0 is
-   far better — balanced accuracy 80% against 71%. A one-line change, but it
-   is a trade (more wrong-voice enhancement for fewer missed targets), so it
-   has not been made unilaterally.
+1. **The threshold was mis-set for real voices — now fixed.** `Z_THRESHOLD`
+   was 1.5, chosen where synthetic speakers separated perfectly. It is now
+   1.0 in both engines: the enrolled speaker is held 94% of the time clean
+   and 58% at 10 dB, against 44% and 6% before. The price is that one
+   impostor in three passes in clean conditions.
 2. **The embedder cannot separate real voices.** MFCC statistics give a
    **10.7% equal error rate** on LibriSpeech, with genuine and impostor scores
    overlapping. No threshold fixes that; at best one in three impostors still
@@ -93,7 +94,8 @@ and the fallback reporting are already in place. On iOS there is no built-in
 equivalent to borrow the way §1c borrows Apple's sound classifier, so this
 needs a Core ML speaker-embedding model.
 
-**Until then, do not claim Voice Focus works in a noisy room.** It does not.
+**Until then, do not claim Voice Focus works in a noisy room.** At 5 dB it
+holds the speaker one time in four.
 
 - **Name Awareness is still unvalidated on real speech.** It needs a keyword
   corpus; LibriSpeech transcripts could supply one.

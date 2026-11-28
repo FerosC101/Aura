@@ -200,7 +200,9 @@ public struct LockState: Sendable, Equatable {
 
 /// Cohort-normalised speaker lock. Port of speaker/person_lock.py.
 public final class PersonLock {
-    public static let zThreshold: Float = 1.5
+    /// 1.0, matching Z_THRESHOLD in person_lock.py -- calibrated on real voices,
+    /// where 1.5 held the enrolled speaker only 44% of the time.
+    public static let zThreshold: Float = 1.0
     static let priorStrength: Float = 12
     public let embedder: SpeakerEmbedder
     public private(set) var profiles: [SpeakerProfile] = []
