@@ -88,14 +88,20 @@ Two causes, both real:
    overlapping. No threshold fixes that; at best one in three impostors still
    passes.
 
-**Fix:** the ECAPA-TDNN backend — `EngineConfig(speaker_backend="ecapa")` with
-`pip install 'aura-engine[speaker]'`. The interface, the cohort normalisation
-and the fallback reporting are already in place. On iOS there is no built-in
-equivalent to borrow the way §1c borrows Apple's sound classifier, so this
-needs a Core ML speaker-embedding model.
+**Fix, in Python: done.** The ECAPA-TDNN backend
+(`EngineConfig(speaker_backend="ecapa")`, `pip install 'aura-engine[speaker,torch]'`)
+holds the enrolled speaker **83% of the time at 5 dB** on held-out real
+voices, against 25% for the built-in embedder, while rejecting 98% of
+strangers — [BENCHMARKS.md §3c](BENCHMARKS.md). It costs a PyTorch dependency
+and an 80 MB model.
 
-**Until then, do not claim Voice Focus works in a noisy room.** At 5 dB it
-holds the speaker one time in four.
+**Not on the phone.** iOS has no built-in speaker-embedding model to borrow the
+way §1c borrows Apple's sound classifier, so the app still runs the MFCC
+embedder. Shipping ECAPA there means converting it to Core ML and porting the
+filterbank front end.
+
+**On the phone, do not yet claim Voice Focus works in a noisy room.** With
+the built-in embedder it holds the speaker one time in four at 5 dB.
 
 - **Name Awareness is still unvalidated on real speech.** It needs a keyword
   corpus; LibriSpeech transcripts could supply one.

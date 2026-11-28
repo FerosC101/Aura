@@ -150,3 +150,40 @@ def test_name_awareness_fires_and_holds(spotter):
 def test_template_backend_does_not_transcribe(spotter):
     """Privacy: the default backend never turns speech into text."""
     assert spotter.transcribes is False
+
+
+# -- threshold per backend ------------------------------------------------------
+
+
+def test_threshold_follows_the_backend():
+    """Each embedder carries its own lock threshold.
+
+    One shared constant cannot serve both: on real LibriSpeech voices the MFCC
+    embedder does best at 1.0 and ECAPA at 1.5, so whichever backend the
+    constant was tuned for, the other is mis-set.
+    """
+    emb = SpectralSpeakerEmbedder(SR)
+    assert emb.z_threshold == 1.0
+    assert PersonLockManager(emb, SR).z_threshold == emb.z_threshold
+
+
+def test_explicit_threshold_overrides_the_backend():
+    """The evaluation scripts sweep it, so an explicit value must win."""
+    mgr = PersonLockManager(SpectralSpeakerEmbedder(SR), SR, z_threshold=2.5)
+    assert mgr.z_threshold == 2.5
+
+
+def test_backend_without_a_threshold_uses_the_default():
+    class Unset(SpectralSpeakerEmbedder):
+        z_threshold = None
+
+    assert PersonLockManager(Unset(SR), SR).z_threshold == PersonLockManager.Z_THRESHOLD
+
+
+def test_ecapa_declares_measured_calibration():
+    """The ECAPA numbers were measured, not guessed. Pin them so a silent edit
+    shows up as a test failure rather than as a worse Person Lock."""
+    ecapa = pytest.importorskip("aura.speaker.ecapa")
+    cls = ecapa.ECAPASpeakerEmbedder
+    assert cls.z_threshold == 1.5
+    assert cls.impostor_prior == (0.125, 0.102)

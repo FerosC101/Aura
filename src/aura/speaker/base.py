@@ -44,6 +44,15 @@ class SpeakerIdentifier(ABC):
     #: and must be measured per backend, not guessed.
     impostor_prior: tuple[float, float] = (0.5, 0.15)
 
+    #: Standardised margin Person Lock needs before it locks, for this backend.
+    #:
+    #: Per backend for the same reason as the prior: the right value depends on
+    #: how well the embedder separates voices. On real LibriSpeech speakers the
+    #: MFCC embedder does best at 1.0 and ECAPA at 2.0, and one shared constant
+    #: leaves one of them badly mis-set. None defers to
+    #: ``PersonLockManager.Z_THRESHOLD``.
+    z_threshold: float | None = None
+
     @abstractmethod
     def embed(self, samples: np.ndarray, sample_rate: int) -> np.ndarray | None:
         """Return an L2-normalised embedding, or ``None`` if the audio is unusable."""

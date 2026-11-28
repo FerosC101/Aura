@@ -128,7 +128,9 @@ class PersonLockManager:
         z_threshold: float | None = None,
     ) -> None:
         self.identifier = identifier
-        self.z_threshold = self.Z_THRESHOLD if z_threshold is None else z_threshold
+        if z_threshold is None:
+            z_threshold = identifier.z_threshold or self.Z_THRESHOLD
+        self.z_threshold = z_threshold
         self.sample_rate = sample_rate
         self.window_seconds = window_seconds or self.WINDOW_SECONDS
         self.profiles: dict[str, SpeakerProfile] = {}

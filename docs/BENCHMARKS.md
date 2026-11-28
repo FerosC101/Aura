@@ -413,6 +413,63 @@ threshold can reach. The real fix is the ECAPA backend
 (`EngineConfig(speaker_backend="ecapa")`, `pip install 'aura-engine[speaker]'`),
 whose interface and fallback reporting already exist.
 
+### 3c. The ECAPA backend on real voices
+
+§3a's conclusion was that the MFCC embedder, not the threshold, limits Person
+Lock. The ECAPA-TDNN backend had been written but never run; this is its first
+measurement, on the same LibriSpeech-plus-ESC-50 setup.
+
+```bash
+pip install 'aura-engine[speaker,torch]'
+python scripts/eval_speech.py --speaker-backend ecapa
+```
+
+**Separability** — scores now actually spread out instead of crowding 0.96–0.99:
+
+| | MFCC (built-in) | ECAPA |
+|---|---:|---:|
+| same-speaker similarity, mean | 0.995 | 0.82 |
+| different-speaker, mean | 0.970 | 0.12 |
+| equal error rate | 10.7% | **3.3%** |
+
+**Calibration.** Like the prior, the lock threshold is now declared by each
+backend instead of shared, because the two embedders want different values.
+On the tuning speakers ECAPA was swept in noise:
+
+| z | held, 5 dB | held, 0 dB | strangers rejected |
+|---:|---:|---:|---:|
+| 1.5 | **86%** | **64%** | 89–95% |
+| 2.0 | 72% | 53% | 96–98% |
+| 2.5 | 64% | 39% | 99–100% |
+
+1.5 was chosen: in a loud room, losing the person you came to hear is the
+worse error, and 1.5 still turns away about nine strangers in ten. The
+`impostor_prior` was also measured, (0.125, 0.102), replacing a guess of
+(0.05, 0.14).
+
+**Held-out check.** Both numbers were chosen on speakers 1–12, so they were
+then tested on speakers 13–24, which the tuning never saw
+(`--offset 12`):
+
+| Condition | MFCC, held | **ECAPA, held** | ECAPA, strangers rejected |
+|---|---:|---:|---:|
+| clean | 94% | **100%** | 95% |
+| 20 dB SNR | 78% | **100%** | 97% |
+| 10 dB SNR | 58% | **97%** | 94% |
+| 5 dB SNR | 25% | **83%** | 98% |
+| 0 dB SNR | 17% | **81%** | 98% |
+
+(MFCC column: the tuning set at its own threshold of 1.0, from §3a.) The
+held-out speakers separated cleanly — EER 0.0%, against 3.3% on the tuning
+set — so the true figure for this corpus sits somewhere in that range; twelve
+speakers per set is enough to show the gap between the backends, not to pin
+the EER to a decimal.
+
+**What this is not.** LibriSpeech is read speech recorded close to a good
+microphone, and ESC-50 backgrounds are added digitally. A phone held at arm's
+length in a reverberant clinic is harder than any row here. And this is the
+Python path only: iOS has no ECAPA yet.
+
 ### 3b. Does the classifier hear real speech at all?
 
 ESC-50 contains no speech, so §1a could not test the category the whole speech

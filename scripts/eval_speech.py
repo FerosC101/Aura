@@ -80,7 +80,7 @@ def fetch(dest: pathlib.Path) -> None:
     urllib.request.urlretrieve(DATA_URL, dest)  # noqa: S310  (fixed URL)
 
 
-def load_clips(path: pathlib.Path, speakers: int, per_speaker: int
+def load_clips(path: pathlib.Path, speakers: int, per_speaker: int, offset: int = 0
                ) -> dict[str, list[np.ndarray]]:
     """{speaker id: [waveforms]}, longest utterances first.
 
@@ -99,7 +99,7 @@ def load_clips(path: pathlib.Path, speakers: int, per_speaker: int
         rows[str(speaker)].append(audio["bytes"])
 
     out: dict[str, list[np.ndarray]] = {}
-    for speaker in sorted(rows)[:speakers]:
+    for speaker in sorted(rows)[offset:offset + speakers]:
         blobs = sorted(rows[speaker], key=len, reverse=True)[:per_speaker]
         waves = []
         for blob in blobs:
@@ -338,8 +338,12 @@ def main() -> int:
     ap.add_argument("--dataset", type=pathlib.Path, default=DEFAULT_DIR)
     ap.add_argument("--download", action="store_true")
     ap.add_argument("--speakers", type=int, default=12)
+    ap.add_argument("--offset", type=int, default=0,
+                    help="skip this many speakers first -- 12 gives a set the default run never saw")
     ap.add_argument("--per-speaker", type=int, default=5)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--speaker-backend", choices=("spectral", "ecapa"), default="spectral",
+                    help="embedder under Person Lock: built-in MFCC statistics, or ECAPA-TDNN")
     args = ap.parse_args()
 
     if args.download:
@@ -349,7 +353,7 @@ def main() -> int:
         return 2
 
     rng = random.Random(args.seed)
-    clips = load_clips(args.dataset, args.speakers, args.per_speaker)
+    clips = load_clips(args.dataset, args.speakers, args.per_speaker, args.offset)
     clips = {s: cs for s, cs in clips.items() if len(cs) >= 3}
     if len(clips) < 2:
         print("not enough speakers with 3+ utterances", file=sys.stderr)
@@ -363,7 +367,16 @@ def main() -> int:
           else "ESC-50 absent -- clean conditions only "
                "(python scripts/eval_esc50.py --download)")
 
-    emb = SpectralSpeakerEmbedder(SR)
+    if args.speaker_backend == "ecapa":
+        from aura.speaker.ecapa import ECAPASpeakerEmbedder
+        emb = ECAPASpeakerEmbedder(SR)
+        if not emb.is_available:
+            print(f"ECAPA unavailable: {emb.unavailable_reason}\n"
+                  "install with: pip install 'aura-engine[speaker,torch]'", file=sys.stderr)
+            return 2
+    else:
+        emb = SpectralSpeakerEmbedder(SR)
+    print(f"speaker backend: {emb.name}")
     separability(clips, emb)
     person_lock(clips, emb, noises, rng)
     threshold_sweep(clips, emb, noises, rng)

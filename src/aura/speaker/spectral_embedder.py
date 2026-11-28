@@ -70,6 +70,9 @@ class SpectralSpeakerEmbedder(SpeakerIdentifier):
     # Measured on held-out synthetic and recorded speech; see
     # scripts/eval_speaker.py, which regenerates these numbers.
     impostor_prior = (0.953, 0.025)
+    # Measured on 12 LibriSpeech speakers (scripts/eval_speech.py): 80% balanced
+    # at 1.0 against 71% at the 1.5 first chosen on synthetic voices.
+    z_threshold = 1.0
 
     def __init__(
         self,
